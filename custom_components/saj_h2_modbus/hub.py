@@ -752,7 +752,7 @@ class SAJModbusHub(DataUpdateCoordinator[dict[str, Any]]):
 
             # PERFORMANCE OPTIMIZATION: Use dedicated single lock for all reads.
             lock = self._read_lock
-            lock_name = "fast_read"
+            lock_name = "fast"  # must match a key in _LOCK_ORDER
 
             # Activate per-instance circuit breaker for this fast-poll read session.
             cb_token = _CIRCUIT_BREAKER_CTX.set(self.connection.circuit_breaker)
