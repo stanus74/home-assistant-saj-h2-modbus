@@ -57,6 +57,9 @@
     },
     "switch_cooldown": {
       "message": "{entity} is zojuist geschakeld. Wacht {seconds} s voordat u opnieuw schakelt."
+    },
+    "invalid_time_format": {
+      "message": "{value} is geen geldige tijd voor {entity}. Verwacht HH:MM (00:00 tot 23:59)."
     }
   }
 }

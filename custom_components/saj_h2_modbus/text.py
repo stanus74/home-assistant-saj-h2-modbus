@@ -8,9 +8,11 @@ import logging
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.components.text import TextEntity
 
+from .const import DOMAIN
 from .entity import SajBaseEntity
 from .utils import generate_slot_definitions
 
@@ -97,11 +99,17 @@ class SajTimeTextEntity(TextEntity, SajBaseEntity):
         if isinstance(value, datetime.time):
             value = value.strftime("%H:%M")
 
+        # HA's text.set_value service already enforces the pattern; this guard
+        # only matters for callers that bypass it, and must not fail silently.
         if not isinstance(value, str) or not re.match(self._attr_pattern, value):
-            _LOGGER.error(
-                "Invalid time format for %s: %s. Expected HH:MM", self._attr_name, value
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="invalid_time_format",
+                translation_placeholders={
+                    "entity": str(self._attr_name),
+                    "value": str(value),
+                },
             )
-            return
 
         await self.set_method(value)
         self._attr_native_value = value

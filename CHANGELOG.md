@@ -10,6 +10,8 @@
 
 - **Removed the Unused Host-Change Method:** `ModbusConnectionManager.update_config` could not move the connection to a new address, because pymodbus fixes the target when the client is created. Since a host or port change now reloads the integration, the method was only ever called with the current address and returned at once. It is removed so it cannot be reused for a host change by mistake. No change in behaviour.
 
+- **Time Inputs Report an Invalid Time as an Error:** The time entities checked the `HH:MM` format themselves and, on a mismatch, only wrote a log line and returned, so a caller would have seen success. Home Assistant already rejects such values before they reach the entity, so this check never fired in practice. It now raises a translated validation error instead of failing silently, consistent with the number inputs. No change in behaviour.
+
 ## v3.1.3
 
 > **Inputs and setup release.** ⚠️ **One change needs action:** the eight sensors

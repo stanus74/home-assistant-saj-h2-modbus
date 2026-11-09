@@ -57,6 +57,9 @@
     },
     "switch_cooldown": {
       "message": "{entity} was switched just now. Please wait {seconds} s before switching it again."
+    },
+    "invalid_time_format": {
+      "message": "{value} is not a valid time for {entity}. Expected HH:MM (00:00 to 23:59)."
     }
   }
 }

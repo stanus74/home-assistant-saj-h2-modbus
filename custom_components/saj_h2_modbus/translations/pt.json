@@ -57,6 +57,9 @@
     },
     "switch_cooldown": {
       "message": "{entity} acabou de ser comutado. Aguarde {seconds} s antes de o comutar novamente."
+    },
+    "invalid_time_format": {
+      "message": "{value} não é uma hora válida para {entity}. Esperado HH:MM (00:00 a 23:59)."
     }
   }
 }

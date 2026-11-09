@@ -57,6 +57,9 @@
     },
     "switch_cooldown": {
       "message": "{entity} wurde gerade geschaltet. Bitte {seconds} s warten, bevor erneut geschaltet wird."
+    },
+    "invalid_time_format": {
+      "message": "{value} ist keine gültige Uhrzeit für {entity}. Erwartet wird HH:MM (00:00 bis 23:59)."
     }
   }
 }
