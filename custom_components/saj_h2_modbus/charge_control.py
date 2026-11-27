@@ -30,6 +30,14 @@ APP_MODE_PASSIVE = 3
 # Default Power Percent
 DEFAULT_POWER_PERCENT = 10
 
+
+def _slot_label(mode_type: str, index: int) -> str:
+    """Key prefix the readers use for a slot: slot 1 has no number.
+
+    charge_day_mask / charge2_day_mask / ... (modbus_readers._decode_time_power_slots).
+    """
+    return mode_type if index == 0 else f"{mode_type}{index + 1}"
+
 # Retry configuration for handler write operations
 MAX_HANDLER_RETRIES = 3
 
@@ -501,7 +509,7 @@ class ChargeSettingHandler:
             return
 
         slot_defs = MODBUS_ADDRESSES["slots"][mode_type][index]
-        label = f"{mode_type}{index + 1}"
+        label = _slot_label(mode_type, index)
 
         if field in ["start", "end"]:
             reg_val = self._parse_time_to_register(value)

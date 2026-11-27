@@ -2,6 +2,8 @@
 
 ### Fixed
 
+- **Slot 1 Day Mask and Power Sensors Lagged Behind a Change:** After changing the day mask or power of charge or discharge slot 1, the matching sensors kept the old value until the next full poll (up to 60 s), so automations reacting to them fired late. Slots 2–7 were not affected. Slot 1 now updates immediately like the others.
+
 - **Inverter Did Not Return to Self-Consumption After Charging/Discharging or Passive Mode (#208):** Switching charge/discharge schedules or passive mode off could put the inverter back into a previous mode instead of self-consumption — the switches appeared to turn the old state back on. Several causes are fixed:
   - An App Mode set by hand is no longer overwritten later by a mode the integration had remembered for restoring.
   - Clearing the last charge/discharge schedule no longer restores passive mode; passive mode is only ended through its own switches.
