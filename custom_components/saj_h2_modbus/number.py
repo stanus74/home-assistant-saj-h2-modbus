@@ -304,8 +304,11 @@ class SajGenericNumberEntity(SajNumberEntity):
             )
         if self.set_method:
             await self.set_method(val)
-        # Only after the setter accepted it, so a failed write does not leave
-        # a value displayed that was never sent.
+        # Only after the setter accepted it, so a value the setter rejects is
+        # not displayed. The setter only queues the write: if the
+        # inverter later refuses it, this input keeps showing the new value
+        # until it is set again (inputs are not coordinator-driven), while the
+        # matching sensor keeps the real register value. The failure is logged.
         self._attr_native_value = val
         self.async_write_ha_state()
 

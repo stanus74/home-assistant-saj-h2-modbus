@@ -2,6 +2,8 @@
 
 ### Fixed
 
+- **Failed Schedule Writes Left No Trace in the Log:** When the inverter did not accept a change to a time-enable bitmask or to a slot's day mask or power, the integration dropped it without any log entry, so the input showed the new value while nothing pointed to the failure. Both cases now log a warning with the value and register. The input still shows the value it was set to until it is set again; the matching sensor shows what the inverter actually holds.
+
 - **Fast Sensors Could Briefly Show Values From Before a Setting Change:** The 10-second fast poll kept reading while a setting was being written to the inverter, so the fast sensors and their MQTT values could show the state from before the change for one cycle. Like the 1-second loop, it now skips a cycle while a write is in progress.
 
 - **Reloading the Integration Could Leave a Modbus Connection Open:** If a poll or write was still running while the integration was reloaded or unloaded — for example after changing an option — it reconnected the old connection after it had been closed, and nothing closed it again. Every such reload could leave one more connection to the inverter open until Home Assistant was restarted. SAJ inverters accept only a few Modbus TCP connections at once, so other clients (a second Home Assistant, the SAJ app's local access, other tools) could be locked out. A closed connection now stays closed; the new instance uses its own.

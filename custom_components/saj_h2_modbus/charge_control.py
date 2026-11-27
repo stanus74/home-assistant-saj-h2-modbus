@@ -472,6 +472,13 @@ class ChargeSettingHandler:
                 await self._update_app_mode_from_states(
                     charge_enabled=chg, discharge_enabled=dchg
                 )
+            else:
+                _LOGGER.warning(
+                    "Failed to write %s=%s to 0x%04x; inverter value unchanged",
+                    key,
+                    mask_bits,
+                    addr,
+                )
             return
 
         int_value = self._coerce_int(value, key)
@@ -932,6 +939,15 @@ class ChargeSettingHandler:
                     f"{label}_day_mask": (new_value >> 8) & 0xFF,
                     f"{label}_power_percent": new_value & 0xFF,
                 }
+            )
+        else:
+            _LOGGER.warning(
+                "Failed to write %s day mask/power (day_mask=%s, power=%s) to 0x%04x; "
+                "inverter value unchanged",
+                label,
+                day_mask,
+                power_percent,
+                address,
             )
 
     # --- Public API (Adapters to Queue) ---
