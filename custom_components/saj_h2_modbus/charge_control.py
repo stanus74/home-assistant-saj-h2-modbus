@@ -550,6 +550,7 @@ class ChargeSettingHandler:
         self._schedule_flush()
 
         write_success = False
+        updates: dict[str, Any] = {f"{state_type}_enabled": write_value}
 
         try:
             if addr in (0x3604, 0x3605):
@@ -564,6 +565,14 @@ class ChargeSettingHandler:
                 write_success, merged_val = await self.hub.merge_write_register(
                     addr, modifier, f"{state_type} state (merged)"
                 )
+                # Keep the bitmask sensor in step with the register, under the
+                # reader's key (charge_time_enable / discharge_time_enable).
+                mask_key = (
+                    "charge_time_enable"
+                    if state_type == "charging"
+                    else "discharge_time_enable"
+                )
+                updates[mask_key] = merged_val
             else:
                 write_success = await self._write_register_with_backoff(
                     addr, write_value, f"{state_type} state"
@@ -571,7 +580,7 @@ class ChargeSettingHandler:
 
             if write_success:
                 # Update cache immediately so entities reflect new state
-                await self._update_cache({f"{state_type}_enabled": write_value})
+                await self._update_cache(updates)
 
                 # Update AppMode logic after cache reflects current state
                 chg, dchg = self._get_power_states()
