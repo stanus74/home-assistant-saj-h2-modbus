@@ -434,9 +434,9 @@ class SAJModbusHub(DataUpdateCoordinator[dict[str, Any]]):
 
     async def _run_reader_methods(self, client: Any) -> dict[str, Any]:
         """Executes all readers using the provided client."""
-        # Give writes priority over the slow poll, same as the ultra-fast loop
-        # (_async_update_fast) and the RMW read path (_read_registers) already
-        # do. A full slow poll runs through every reader group and takes several
+        # Give writes priority over the slow poll, as the fast loops
+        # (_async_update_fast, which skip instead of waiting) and the RMW read
+        # path (_read_registers) do. A full slow poll runs through every reader group and takes several
         # seconds; without this wait it can interleave with an in-flight write
         # sequence and overwrite inverter_data with pre-write values, which a
         # subsequent merge_write_register() would then read back as "current".
@@ -726,17 +726,21 @@ class SAJModbusHub(DataUpdateCoordinator[dict[str, Any]]):
 
         PERFORMANCE OPTIMIZATIONS:
         1. Separate locks for ultra fast vs fast modes - reduces lock contention
-        2. Skip ultra-fast update if write operation is in progress
+        2. Skip the update (1 s and 10 s loop) if a write is in progress
         """
         if not self.fast_enabled and not ultra:
             return
 
-        # Immediately skip ultra-fast update if a write operation is in progress.
-        # No wait: the write may take longer than the 1s poll interval, and
-        # blocking here would throw off the entire ultra-fast schedule.
-        # The pending flag ensures a catch-up update is triggered after the write.
-        if ultra and not self._write_done.is_set():
-            _LOGGER.debug("Skipping ultra-fast update - write operation in progress")
+        loop_name = "ultra-fast" if ultra else "fast"
+
+        # Skip immediately if a write operation is in progress, in both loops.
+        # Reading in the middle of a write sequence would publish pre-write
+        # register values. No wait: the write may outlast the interval, and
+        # async_track_time_interval does not stop ticks from piling up behind a
+        # waiting one. Ultra-fast gets a catch-up via _ultra_fast_pending; the
+        # 10 s loop simply catches up on its next tick.
+        if not self._write_done.is_set():
+            _LOGGER.debug("Skipping %s update - write operation in progress", loop_name)
             return
 
         try:
@@ -744,9 +748,10 @@ class SAJModbusHub(DataUpdateCoordinator[dict[str, Any]]):
 
             # TOCTOU guard: a write may have started while we awaited get_client().
             # Re-check _write_done before touching the Modbus socket.
-            if ultra and not self._write_done.is_set():
+            if not self._write_done.is_set():
                 _LOGGER.debug(
-                    "Skipping ultra-fast update after get_client – write in progress"
+                    "Skipping %s update after get_client – write in progress",
+                    loop_name,
                 )
                 return
 

@@ -2,6 +2,8 @@
 
 ### Fixed
 
+- **Fast Sensors Could Briefly Show Values From Before a Setting Change:** The 10-second fast poll kept reading while a setting was being written to the inverter, so the fast sensors and their MQTT values could show the state from before the change for one cycle. Like the 1-second loop, it now skips a cycle while a write is in progress.
+
 - **Reloading the Integration Could Leave a Modbus Connection Open:** If a poll or write was still running while the integration was reloaded or unloaded — for example after changing an option — it reconnected the old connection after it had been closed, and nothing closed it again. Every such reload could leave one more connection to the inverter open until Home Assistant was restarted. SAJ inverters accept only a few Modbus TCP connections at once, so other clients (a second Home Assistant, the SAJ app's local access, other tools) could be locked out. A closed connection now stays closed; the new instance uses its own.
 
 - **Closing the Connection Could Cut Off a Running Request:** When the integration was reloaded or unloaded, and during the periodic connection cleanup, the Modbus connection was closed without waiting for a read or write that was still in progress. That request then failed and had to be repeated, and closing the connection from a background thread could occasionally raise an error in Home Assistant's event loop. The connection is now closed only between requests and from the event loop itself.
