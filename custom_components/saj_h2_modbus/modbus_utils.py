@@ -143,6 +143,22 @@ class CircuitBreaker:
                         "%s Circuit Breaker transitioning to CLOSED", self._name
                     )
             return result
+        except asyncio.CancelledError:
+            # CancelledError is a BaseException, so the handler below never sees
+            # it. A cancelled probe (poll timeout, unload) would otherwise leave
+            # the breaker in HALF_OPEN, which rejects every call and has no
+            # timeout of its own. Fall back to OPEN so the timeout recovery
+            # applies again. Set synchronously: awaiting the state lock in a
+            # cancelled task could raise again before the assignment runs.
+            # Only the probe touches the state – cancelling an ordinary call
+            # says nothing about the device.
+            if is_probe:
+                self.state = "OPEN"
+                self.last_failure_time = time.monotonic()
+                _LOGGER.debug(
+                    "%s Circuit Breaker probe cancelled, back to OPEN", self._name
+                )
+            raise
         except Exception as e:
             async with self._state_lock:
                 if should_trip(e):
