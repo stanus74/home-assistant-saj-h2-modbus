@@ -107,35 +107,53 @@ MODBUS_ADDRESSES = {
             for i in range(7)
         ],
     },
+    # "cache_key": key the reader stores the register under (modbus_readers.py),
+    # where it differs from the entity key. The optimistic cache update after a
+    # write must use it, or sensors and the AppMode logic keep reading the old
+    # value until the next slow poll. Same mapping as "source" in number.py.
     "simple_settings": {
-        "export_limit": {"address": 0x365A, "label": "export limit"},
-        "app_mode": {"address": 0x3647, "label": "app mode"},
+        "export_limit": {
+            "address": 0x365A,
+            "label": "export limit",
+            "cache_key": "AntiRefluxPowerLimit",
+        },
+        "app_mode": {"address": 0x3647, "label": "app mode", "cache_key": "AppMode"},
         "charge_time_enable": {"address": 0x3604, "label": "charge time enable"},
         "discharge_time_enable": {"address": 0x3605, "label": "discharge time enable"},
         "battery_on_grid_discharge_depth": {
             "address": 0x3644,
             "label": "battery on grid discharge depth",
+            "cache_key": "BatOnGridDisDepth",
         },
         "battery_off_grid_discharge_depth": {
             "address": 0x3645,
             "label": "battery off grid discharge depth",
+            "cache_key": "BatOffGridDisDepth",
         },
         "battery_capacity_charge_upper_limit": {
             "address": 0x3646,
             "label": "battery capacity charge upper limit",
+            "cache_key": "BatcharDepth",
         },
         "battery_charge_power_limit": {
             "address": 0x364D,
             "label": "battery charge power limit",
+            "cache_key": "BatChargePower",
         },
         "battery_discharge_power_limit": {
             "address": 0x364E,
             "label": "battery discharge power limit",
+            "cache_key": "BatDischargePower",
         },
-        "grid_max_charge_power": {"address": 0x364F, "label": "grid max charge power"},
+        "grid_max_charge_power": {
+            "address": 0x364F,
+            "label": "grid max charge power",
+            "cache_key": "GridChargePower",
+        },
         "grid_max_discharge_power": {
             "address": 0x3650,
             "label": "grid max discharge power",
+            "cache_key": "GridDischargePower",
         },
         "passive_charge_enable": {"address": 0x3636, "label": "passive charge enable"},
         "passive_grid_charge_power": {
@@ -457,7 +475,7 @@ class ChargeSettingHandler:
             setting_def["address"],
             int_value,
             setting_def["label"],
-            {key: int_value},
+            {setting_def.get("cache_key", key): int_value},
         )
 
     async def _handle_slot_setting(self, mode_type: str, payload: dict) -> None:
