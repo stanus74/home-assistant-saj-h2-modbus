@@ -254,6 +254,9 @@ class MqttPublisher:
         self._paho_started = False
         self._paho_module = None
         self._paho_available: bool | None = None
+        # paho-mqtt >= 2 runs the v2 callback API (v1 is deprecated there and
+        # warns even when requested explicitly); paho 1.x only has v1.
+        self._paho_cb_v2 = False
         self._last_strategy_log = 0.0
 
         # Publish rate-limiting tracking. The interval has to stay below the
@@ -436,8 +439,17 @@ class MqttPublisher:
             return
 
         try:
-            # Basic init
-            self._paho_client = self._paho_module.Client()
+            # Basic init. paho >= 2 has CallbackAPIVersion; ask for v2, the only
+            # version without a DeprecationWarning. paho 1.x: plain Client().
+            cb_api = getattr(self._paho_module, "CallbackAPIVersion", None)
+            if cb_api is not None:
+                self._paho_client = self._paho_module.Client(
+                    callback_api_version=cb_api.VERSION2
+                )
+                self._paho_cb_v2 = True
+            else:
+                self._paho_client = self._paho_module.Client()
+                self._paho_cb_v2 = False
 
             # Setup Callbacks for Debugging
             self._paho_client.on_connect = self._on_paho_connect
@@ -464,13 +476,19 @@ class MqttPublisher:
         )
 
     def _on_paho_connect(self, client, userdata, flags, rc, *args):
-        """Callback for Paho connection result."""
-        # RC codes: 0=Success, 1=Protocol wrong, 2=ID rejected, 3=Server unavailable, 4=Bad user/pass, 5=Not authorized
+        """Callback for Paho connection result.
+
+        Same position in both callback APIs: v1 passes an int rc, v2 a
+        ReasonCode (compares equal to its int value).
+        """
+        # v1 rc: 0=Success, 1=Protocol wrong, 2=ID rejected, 3=Server unavailable,
+        # 4=Bad user/pass, 5=Not authorized. v2 maps 4/5 to the MQTT 5 reason
+        # codes 134 (bad user name or password) / 135 (not authorized).
         if rc == 0:
             _LOGGER.info(
                 "Paho MQTT: Connected successfully to %s:%s", self.host, self.port
             )
-        elif rc == 4 or rc == 5:
+        elif rc in (4, 5, 134, 135):
             _LOGGER.error(
                 "Paho MQTT: Auth failed (rc=%s). Check Username/Password in SAJ Config!",
                 rc,
@@ -478,8 +496,13 @@ class MqttPublisher:
         else:
             _LOGGER.error("Paho MQTT: Connection failed with return code %s", rc)
 
-    def _on_paho_disconnect(self, client, userdata, rc, *args):
-        """Callback for Paho disconnect."""
+    def _on_paho_disconnect(self, client, userdata, *args):
+        """Callback for Paho disconnect.
+
+        v1: (client, userdata, rc[, properties]);
+        v2: (client, userdata, disconnect_flags, reason_code, properties).
+        """
+        rc = args[1] if self._paho_cb_v2 else args[0]
         if rc != 0:
             _LOGGER.warning("Paho MQTT: Disconnected unexpectedly (rc=%s)", rc)
 

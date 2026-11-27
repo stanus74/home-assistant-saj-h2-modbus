@@ -32,6 +32,8 @@
 
 ### Code Quality
 
+- **Internal MQTT Client Uses the Current paho-mqtt Callback API:** With a custom MQTT broker configured, the built-in paho-mqtt client was created with the deprecated version 1 callback API, which logs a deprecation warning on paho-mqtt 2.x and will stop working once that API is removed. It now uses version 2. Connection, authentication-failure and disconnect messages work as before; paho-mqtt 1.x is still supported.
+
 - **Unload Always Reaches the Connection Close:** Two teardown steps were not guarded, so an error in the first one would have skipped closing the Modbus connection. Every step is now guarded and the connection is always closed. No change in normal operation.
 
 - **Removed Unused Code:** Two unused constants (`FAST_POLL_DEFAULT`, `STARTUP_DELAY_MQTT`), an unused lock-order key, a never-read attribute (`_fast_unsub`) and a redundant exception clause are gone. No change in behaviour.
