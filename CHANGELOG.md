@@ -2,18 +2,6 @@
 
 ### Fixed
 
-- **Failed Schedule Writes Left No Trace in the Log:** When the inverter did not accept a change to a time-enable bitmask or to a slot's day mask or power, the integration dropped it without any log entry, so the input showed the new value while nothing pointed to the failure. Both cases now log a warning with the value and register. The input still shows the value it was set to until it is set again; the matching sensor shows what the inverter actually holds.
-
-- **Fast Sensors Could Briefly Show Values From Before a Setting Change:** The 10-second fast poll kept reading while a setting was being written to the inverter, so the fast sensors and their MQTT values could show the state from before the change for one cycle. Like the 1-second loop, it now skips a cycle while a write is in progress.
-
-- **Reloading the Integration Could Leave a Modbus Connection Open:** If a poll or write was still running while the integration was reloaded or unloaded — for example after changing an option — it reconnected the old connection after it had been closed, and nothing closed it again. Every such reload could leave one more connection to the inverter open until Home Assistant was restarted. SAJ inverters accept only a few Modbus TCP connections at once, so other clients (a second Home Assistant, the SAJ app's local access, other tools) could be locked out. A closed connection now stays closed; the new instance uses its own.
-
-- **Closing the Connection Could Cut Off a Running Request:** When the integration was reloaded or unloaded, and during the periodic connection cleanup, the Modbus connection was closed without waiting for a read or write that was still in progress. That request then failed and had to be repeated, and closing the connection from a background thread could occasionally raise an error in Home Assistant's event loop. The connection is now closed only between requests and from the event loop itself.
-
-- **Charge/Discharge Time Enable Sensors Lagged Behind the Switches:** Turning the Charging or Discharging switch on or off changed the inverter's schedule bitmask, but the `charge_time_enable` / `discharge_time_enable` sensors kept the old value until the next full poll (up to 60 s). They now update immediately.
-
-- **Slot 1 Day Mask and Power Sensors Lagged Behind a Change:** After changing the day mask or power of charge or discharge slot 1, the matching sensors kept the old value until the next full poll (up to 60 s), so automations reacting to them fired late. Slots 2–7 were not affected. Slot 1 now updates immediately like the others.
-
 - **Inverter Did Not Return to Self-Consumption After Charging/Discharging or Passive Mode (#208):** Switching charge/discharge schedules or passive mode off could put the inverter back into a previous mode instead of self-consumption — the switches appeared to turn the old state back on. Several causes are fixed:
   - An App Mode set by hand is no longer overwritten later by a mode the integration had remembered for restoring.
   - Clearing the last charge/discharge schedule no longer restores passive mode; passive mode is only ended through its own switches.
@@ -22,13 +10,25 @@
 
   If `charge_time_enable` or `discharge_time_enable` is above 0, a schedule is active and the inverter can charge or discharge on it regardless of the App Mode.
 
-- **Changing the App Mode or a Battery/Grid Limit Was Not Picked Up Right Away:** After setting the App Mode, the export limit, a battery depth or a battery/grid power limit, the matching sensor kept showing the old value until the next full poll (up to 60 s). Worse, the integration's own logic still saw the old App Mode in that window: setting App Mode to 0 and then switching charging on within a minute left the inverter in mode 0 with the charge schedule active, because the integration believed mode 1 was already set and skipped the write. The charging/discharging switches could also show the wrong state meanwhile. These values are now updated immediately after a successful write. Related to issue #208.
-
 - **Connection Could Stay Blocked Until Restart After a Poll Timeout:** After a connection outage, the integration lets a single test request through to check whether the inverter is reachable again. If that request was cut off — by a poll cycle running into its time limit, or by reloading the integration at that moment — the protection never learned the result and kept refusing every Modbus read and write for good: all sensors stayed unavailable and commands failed until Home Assistant was restarted. The same could stop MQTT publishing. A cut-off test request now counts as failed, so the next test runs after the usual wait (30 seconds for Modbus, 60 for MQTT) and the connection recovers by itself.
+
+- **Reloading the Integration Could Leave a Modbus Connection Open:** If a poll or write was still running while the integration was reloaded or unloaded — for example after changing an option — it reconnected the old connection after it had been closed, and nothing closed it again. Every such reload could leave one more connection to the inverter open until Home Assistant was restarted. SAJ inverters accept only a few Modbus TCP connections at once, so other clients (a second Home Assistant, the SAJ app's local access, other tools) could be locked out. A closed connection now stays closed; the new instance uses its own.
 
 - **Changing the Inverter's Address in the Options Had No Effect:** A new host or port entered in the options was only written into the log messages — the Modbus connection itself kept using the address the integration was started with, because pymodbus fixes the target when the client is created and the integration reused that client. After a DHCP change, for example, the integration went on polling the old address until the next Home Assistant restart, while the log claimed it was connected to the new one. A host or port change now reloads the integration, which builds a new connection to the new address; if the inverter is not reachable there, the entry shows "Retrying setup" as on startup. Other option changes (intervals, fast modes, MQTT) still apply without a reload. Found during regression testing of v3.1.3; the defect predates it.
 
+- **Changing the App Mode or a Battery/Grid Limit Was Not Picked Up Right Away:** After setting the App Mode, the export limit, a battery depth or a battery/grid power limit, the matching sensor kept showing the old value until the next full poll (up to 60 s). Worse, the integration's own logic still saw the old App Mode in that window: setting App Mode to 0 and then switching charging on within a minute left the inverter in mode 0 with the charge schedule active, because the integration believed mode 1 was already set and skipped the write. The charging/discharging switches could also show the wrong state meanwhile. These values are now updated immediately after a successful write. Related to issue #208.
+
 - **A Rejected Write Was Retried Nine Times While Polling Waited:** When the inverter refused a write outright — a register this firmware does not support, or a value it does not accept — the integration treated the refusal like a lost connection and repeated it three times with back-off, and the command queue repeated that whole sequence three times again: nine attempts for an answer that was final after the first. Throughout each round all polling was held back, since reads wait for pending writes to finish. Such refusals now end the write after a single attempt with an error in the log, the same way the read path already handles them. *Slave Device Failure*, which can be temporary, and genuine connection errors are still retried as before.
+
+- **Closing the Connection Could Cut Off a Running Request:** When the integration was reloaded or unloaded, and during the periodic connection cleanup, the Modbus connection was closed without waiting for a read or write that was still in progress. That request then failed and had to be repeated, and closing the connection from a background thread could occasionally raise an error in Home Assistant's event loop. The connection is now closed only between requests and from the event loop itself.
+
+- **Charge/Discharge Time Enable Sensors Lagged Behind the Switches:** Turning the Charging or Discharging switch on or off changed the inverter's schedule bitmask, but the `charge_time_enable` / `discharge_time_enable` sensors kept the old value until the next full poll (up to 60 s). They now update immediately.
+
+- **Slot 1 Day Mask and Power Sensors Lagged Behind a Change:** After changing the day mask or power of charge or discharge slot 1, the matching sensors kept the old value until the next full poll (up to 60 s), so automations reacting to them fired late. Slots 2–7 were not affected. Slot 1 now updates immediately like the others.
+
+- **Fast Sensors Could Briefly Show Values From Before a Setting Change:** The 10-second fast poll kept reading while a setting was being written to the inverter, so the fast sensors and their MQTT values could show the state from before the change for one cycle. Like the 1-second loop, it now skips a cycle while a write is in progress.
+
+- **Failed Schedule Writes Left No Trace in the Log:** When the inverter did not accept a change to a time-enable bitmask or to a slot's day mask or power, the integration dropped it without any log entry, so the input showed the new value while nothing pointed to the failure. Both cases now log a warning with the value and register. The input still shows the value it was set to until it is set again; the matching sensor shows what the inverter actually holds.
 
 ### Code Quality
 
@@ -36,13 +36,13 @@
 
 - **Unload Always Reaches the Connection Close:** Two teardown steps were not guarded, so an error in the first one would have skipped closing the Modbus connection. Every step is now guarded and the connection is always closed. No change in normal operation.
 
-- **Removed Unused Code:** Two unused constants (`FAST_POLL_DEFAULT`, `STARTUP_DELAY_MQTT`), an unused lock-order key, a never-read attribute (`_fast_unsub`) and a redundant exception clause are gone. No change in behaviour.
-
 - **Empty Slot Update No Longer Writes a Default Power:** A slot day-mask/power update that carried no value at all still went through the read-modify-write and, on a cleared slot register, wrote the default power of 10 %. It is now skipped. Only reachable through a malformed internal call; the inputs always pass a value.
+
+- **Time Inputs Report an Invalid Time as an Error:** The time entities checked the `HH:MM` format themselves and, on a mismatch, only wrote a log line and returned, so a caller would have seen success. Home Assistant already rejects such values before they reach the entity, so this check never fired in practice. It now raises a translated validation error instead of failing silently, consistent with the number inputs. No change in behaviour.
 
 - **Removed the Unused Host-Change Method:** `ModbusConnectionManager.update_config` could not move the connection to a new address, because pymodbus fixes the target when the client is created. Since a host or port change now reloads the integration, the method was only ever called with the current address and returned at once. It is removed so it cannot be reused for a host change by mistake. No change in behaviour.
 
-- **Time Inputs Report an Invalid Time as an Error:** The time entities checked the `HH:MM` format themselves and, on a mismatch, only wrote a log line and returned, so a caller would have seen success. Home Assistant already rejects such values before they reach the entity, so this check never fired in practice. It now raises a translated validation error instead of failing silently, consistent with the number inputs. No change in behaviour.
+- **Removed Unused Code:** Two unused constants (`FAST_POLL_DEFAULT`, `STARTUP_DELAY_MQTT`), an unused lock-order key, a never-read attribute (`_fast_unsub`) and a redundant exception clause are gone. No change in behaviour.
 
 ## v3.1.3
 
