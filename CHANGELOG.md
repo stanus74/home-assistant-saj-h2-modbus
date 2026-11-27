@@ -2,6 +2,14 @@
 
 ### Fixed
 
+- **Inverter Did Not Return to Self-Consumption After Charging/Discharging or Passive Mode (#208):** Switching charge/discharge schedules or passive mode off could put the inverter back into a previous mode instead of self-consumption — the switches appeared to turn the old state back on. Several causes are fixed:
+  - An App Mode set by hand is no longer overwritten later by a mode the integration had remembered for restoring.
+  - Clearing the last charge/discharge schedule no longer restores passive mode; passive mode is only ended through its own switches.
+  - Leaving passive mode no longer forces Time-of-Use mode (1) back on when the schedules were cleared in the meantime.
+  - Turning off the Charging/Discharging switch now always clears its schedule bitmask. While the App Mode was not 1, the switch showed off although the schedule was still enabled, and turning it off did nothing — the inverter kept following the schedule.
+
+  If `charge_time_enable` or `discharge_time_enable` is above 0, a schedule is active and the inverter can charge or discharge on it regardless of the App Mode.
+
 - **Changing the App Mode or a Battery/Grid Limit Was Not Picked Up Right Away:** After setting the App Mode, the export limit, a battery depth or a battery/grid power limit, the matching sensor kept showing the old value until the next full poll (up to 60 s). Worse, the integration's own logic still saw the old App Mode in that window: setting App Mode to 0 and then switching charging on within a minute left the inverter in mode 0 with the charge schedule active, because the integration believed mode 1 was already set and skipped the write. The charging/discharging switches could also show the wrong state meanwhile. These values are now updated immediately after a successful write. Related to issue #208.
 
 - **Connection Could Stay Blocked Until Restart After a Poll Timeout:** After a connection outage, the integration lets a single test request through to check whether the inverter is reachable again. If that request was cut off — by a poll cycle running into its time limit, or by reloading the integration at that moment — the protection never learned the result and kept refusing every Modbus read and write for good: all sensors stayed unavailable and commands failed until Home Assistant was restarted. The same could stop MQTT publishing. A cut-off test request now counts as failed, so the next test runs after the usual wait (30 seconds for Modbus, 60 for MQTT) and the connection recovers by itself.

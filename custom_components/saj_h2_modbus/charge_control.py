@@ -471,12 +471,24 @@ class ChargeSettingHandler:
             return
 
         # Write and update cache immediately
-        await self._write_and_cache(
+        ok = await self._write_and_cache(
             setting_def["address"],
             int_value,
             setting_def["label"],
             {setting_def.get("cache_key", key): int_value},
         )
+        if ok and key == "app_mode":
+            # An explicit App Mode from the user wins over any mode remembered
+            # for a later restore; otherwise the next slot or passive change
+            # would write the remembered mode back over the user's choice.
+            _LOGGER.debug(
+                "Manual AppMode %s: dropping remembered modes (tou=%s, passive=%s)",
+                int_value,
+                self._app_mode_before_tou,
+                self._app_mode_before_passive,
+            )
+            self._app_mode_before_tou = None
+            self._app_mode_before_passive = None
 
     async def _handle_slot_setting(self, mode_type: str, payload: dict) -> None:
         """Handles settings for a specific slot (charge/discharge)."""
@@ -608,7 +620,13 @@ class ChargeSettingHandler:
     async def _deactivate_passive_mode(self) -> None:
         """Deactivate passive mode by restoring previous app mode or calculating from states."""
         restored = False
-        if self._app_mode_before_passive is not None:
+        # A remembered 1 (Time of Use) is only right while a slot is still
+        # active; the slots may have been cleared during passive mode. Let the
+        # state calculation decide in that case instead of forcing 1 back.
+        if self._app_mode_before_passive not in (
+            None,
+            APP_MODE_FORCE_CHARGE_DISCHARGE,
+        ):
             await self._set_app_mode(
                 self._app_mode_before_passive, "restore from passive mode", force=True
             )
@@ -755,7 +773,9 @@ class ChargeSettingHandler:
         except (TypeError, ValueError):
             return
         # Only a mode the user can return to; 1 is the state we are leaving.
-        if current != APP_MODE_FORCE_CHARGE_DISCHARGE:
+        # Passive (3) is ended through its own switch – clearing the last slot
+        # must not put the inverter back into passive mode.
+        if current not in (APP_MODE_FORCE_CHARGE_DISCHARGE, APP_MODE_PASSIVE):
             self._app_mode_before_tou = current
 
     def _capture_app_mode_before_passive(self) -> None:
