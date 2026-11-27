@@ -913,6 +913,11 @@ class ChargeSettingHandler:
         self, address: int, day_mask: int | None, power_percent: int | None, label: str
     ) -> None:
         """Updates the day mask and power percentage using generic modifier."""
+        if day_mask is None and power_percent is None:
+            # Nothing to change. Without this, a cleared register would still
+            # get DEFAULT_POWER_PERCENT written into its low byte.
+            _LOGGER.debug("%s day_mask_power: no value given, skipping write", label)
+            return
 
         def modifier(current_value):
             current_day_mask = (current_value >> 8) & 0xFF
