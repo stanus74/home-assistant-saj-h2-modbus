@@ -1,5 +1,17 @@
 ## v3.1.4
 
+> **Control and connection release.** No action needed — no entity, sensor value
+> or setting changes meaning.
+>
+> Switching charge/discharge schedules or passive mode off now returns the
+> inverter to self-consumption instead of a previously remembered mode, and a
+> manually set App Mode is no longer overwritten later (#208). The connection is
+> more robust: it no longer stays blocked until a restart after a poll timeout,
+> reloading the integration no longer leaves Modbus connections open on the
+> inverter, and a changed host or port now actually takes effect. Sensors for the
+> App Mode, the limits, the schedule bitmasks and slot 1 follow a change at once
+> instead of up to a minute later.
+
 ### Fixed
 
 - **Inverter Did Not Return to Self-Consumption After Charging/Discharging or Passive Mode (#208):** Switching charge/discharge schedules or passive mode off could put the inverter back into a previous mode instead of self-consumption — the switches appeared to turn the old state back on. Several causes are fixed:
