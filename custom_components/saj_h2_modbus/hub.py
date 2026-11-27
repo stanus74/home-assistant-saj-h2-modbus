@@ -958,7 +958,12 @@ class SAJModbusHub(DataUpdateCoordinator[dict[str, Any]]):
         self._fast_published_keys = set()
 
     async def async_unload_entry(self) -> None:
-        self._cleanup_fast_update_callbacks()
+        # Every step is guarded so a failing one cannot skip the socket close
+        # at the end (it would leave a Modbus TCP connection open).
+        try:
+            self._cleanup_fast_update_callbacks()
+        except Exception as e:
+            _LOGGER.debug("Error during fast update callback cleanup: %s", e)
         if self._cache_cleanup_unsub:
             try:
                 self._cache_cleanup_unsub()
@@ -974,7 +979,10 @@ class SAJModbusHub(DataUpdateCoordinator[dict[str, Any]]):
             await self._setting_handler.shutdown()
         except Exception as e:
             _LOGGER.debug("Error during setting handler shutdown: %s", e)
-        await self.connection.close()
+        try:
+            await self.connection.close()
+        except Exception as e:
+            _LOGGER.debug("Error during Modbus connection close: %s", e)
         self._fast_listeners.clear()
 
     async def _async_cleanup_cache(self, now=None) -> None:

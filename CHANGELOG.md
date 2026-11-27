@@ -32,6 +32,8 @@
 
 ### Code Quality
 
+- **Unload Always Reaches the Connection Close:** Two teardown steps were not guarded, so an error in the first one would have skipped closing the Modbus connection. Every step is now guarded and the connection is always closed. No change in normal operation.
+
 - **Removed Unused Code:** Two unused constants (`FAST_POLL_DEFAULT`, `STARTUP_DELAY_MQTT`), an unused lock-order key, a never-read attribute (`_fast_unsub`) and a redundant exception clause are gone. No change in behaviour.
 
 - **Empty Slot Update No Longer Writes a Default Power:** A slot day-mask/power update that carried no value at all still went through the read-modify-write and, on a cleared slot register, wrote the default power of 10 %. It is now skipped. Only reachable through a malformed internal call; the inputs always pass a value.
