@@ -32,6 +32,8 @@
 
 ### Code Quality
 
+- **Removed Unused Code:** Two unused constants (`FAST_POLL_DEFAULT`, `STARTUP_DELAY_MQTT`), an unused lock-order key, a never-read attribute (`_fast_unsub`) and a redundant exception clause are gone. No change in behaviour.
+
 - **Empty Slot Update No Longer Writes a Default Power:** A slot day-mask/power update that carried no value at all still went through the read-modify-write and, on a cleared slot register, wrote the default power of 10 %. It is now skipped. Only reachable through a malformed internal call; the inputs always pass a value.
 
 - **Removed the Unused Host-Change Method:** `ModbusConnectionManager.update_config` could not move the connection to a new address, because pymodbus fixes the target when the client is created. Since a host or port change now reloads the integration, the method was only ever called with the current address and returned at once. It is removed so it cannot be reused for a host change by mistake. No change in behaviour.

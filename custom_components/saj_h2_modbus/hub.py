@@ -47,12 +47,10 @@ from .utils import get_config_values, create_logged_task
 _LOGGER = logging.getLogger(__name__)
 
 # Hub-local config defaults
-FAST_POLL_DEFAULT = False
 ADVANCED_LOGGING = False
 FAST_UPDATE_INTERVAL = 10
 ULTRA_FAST_UPDATE_INTERVAL = 1
 STARTUP_DELAY_RUNNING = 1
-STARTUP_DELAY_MQTT = 30
 
 # A block is permanently excluded after this many consecutive unsupported responses.
 # Using 3 guards against a single garbled response; the device will give the same
@@ -101,7 +99,6 @@ _LOCK_ORDER = {
     "merge": 0,
     "slow": 1,
     "fast": 1,
-    "ultra_fast": 1,
     "write": 2,
 }
 _LOCK_STACK: ContextVar[tuple[str, ...]] = ContextVar("saj_lock_stack", default=())
@@ -241,7 +238,6 @@ class SAJModbusHub(DataUpdateCoordinator[dict[str, Any]]):
 
     def _init_fast_poll_state(self) -> None:
         """Initialise fast/ultra-fast polling callback handles and listener registry."""
-        self._fast_unsub = None
         self._cancel_fast_update = None
         self._cancel_ultra_fast_update = None
         self._pending_fast_start_cancel: Callable | None = None

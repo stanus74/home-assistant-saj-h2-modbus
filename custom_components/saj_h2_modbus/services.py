@@ -593,7 +593,7 @@ class MqttPublisher:
                 is_connected = False
                 try:
                     is_connected = mqtt.is_connected(self.hass)
-                except (KeyError, Exception):
+                except Exception:
                     is_connected = False
 
                 if is_connected:
