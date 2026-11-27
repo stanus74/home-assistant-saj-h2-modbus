@@ -58,6 +58,13 @@ class ModbusConnectionManager:
         self._client: ModbusTcpClient = ModbusTcpClient(host=host, port=port, timeout=5)
         self._client._saj_host = host
         self._client._saj_port = port
+        # Set for good by close() at unload. A poll or write of this hub that is
+        # still running must not open the socket again – a new hub has its own
+        # manager, and a revived socket here would never be closed.
+        # Mirrored on the client for the retry path in modbus_utils, which only
+        # sees the client.
+        self._closed = False
+        self._client._saj_closed = False
 
         # Connection cache to avoid repeated connection-state checks
         self._connection_cache = ConnectionCache(cache_ttl=30.0)
@@ -95,6 +102,8 @@ class ModbusConnectionManager:
         Always returns the same ModbusTcpClient instance. Never creates a second one.
         """
         async with self._connection_lock:
+            if self._closed:
+                raise ConnectionError("Modbus connection closed (entry unloaded)")
             cached_client = await self._connection_cache.get_cached_client()
             if cached_client is not None and cached_client.connected:
                 return cached_client
@@ -114,11 +123,11 @@ class ModbusConnectionManager:
         Forces a reconnection by closing and re-opening the single client socket.
         Never creates a new ModbusTcpClient – always reuses the same object.
         """
-        if self._reconnecting:
+        if self._reconnecting or self._closed:
             return False
 
         async with self._connection_lock:
-            if self._reconnecting:
+            if self._reconnecting or self._closed:
                 return False
 
             self._reconnecting = True
@@ -157,7 +166,11 @@ class ModbusConnectionManager:
             _LOGGER.warning("Error closing Modbus socket: %s", e)
 
     async def close(self) -> None:
-        """Close the socket. The client object itself is kept alive for reuse."""
+        """Close the socket for good (unload); no path may reconnect it afterwards."""
+        # Set before waiting for the lock, so an operation that is still
+        # queued on it cannot reconnect in between.
+        self._closed = True
+        self._client._saj_closed = True
         await self._connection_cache.invalidate()
         # The fast loops are already stopped at unload, but a slow poll or a
         # queued write may still be on the socket; wait for its frame.

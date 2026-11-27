@@ -515,6 +515,14 @@ async def _on_modbus_retry(
                 )
                 return
 
+            # The integration was unloaded while this operation was running.
+            # Reconnecting would revive a socket that nothing closes any more
+            # and keep one of the inverter's few Modbus TCP slots busy.
+            if getattr(client, "_saj_closed", False):
+                raise ReconnectionNeededError(
+                    f"Modbus connection closed (entry unloaded) during {operation_name}"
+                )
+
             # Force close to ensure connected state is reset
             try:
                 if hasattr(client, "socket") and client.socket:
