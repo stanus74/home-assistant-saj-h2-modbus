@@ -2,6 +2,8 @@
 
 ### Fixed
 
+- **Closing the Connection Could Cut Off a Running Request:** When the integration was reloaded or unloaded, and during the periodic connection cleanup, the Modbus connection was closed without waiting for a read or write that was still in progress. That request then failed and had to be repeated, and closing the connection from a background thread could occasionally raise an error in Home Assistant's event loop. The connection is now closed only between requests and from the event loop itself.
+
 - **Charge/Discharge Time Enable Sensors Lagged Behind the Switches:** Turning the Charging or Discharging switch on or off changed the inverter's schedule bitmask, but the `charge_time_enable` / `discharge_time_enable` sensors kept the old value until the next full poll (up to 60 s). They now update immediately.
 
 - **Slot 1 Day Mask and Power Sensors Lagged Behind a Change:** After changing the day mask or power of charge or discharge slot 1, the matching sensors kept the old value until the next full poll (up to 60 s), so automations reacting to them fired late. Slots 2–7 were not affected. Slot 1 now updates immediately like the others.

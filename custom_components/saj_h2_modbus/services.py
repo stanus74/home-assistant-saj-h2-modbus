@@ -143,9 +143,15 @@ class ModbusConnectionManager:
                 self._reconnecting = False
 
     async def _close_socket(self) -> None:
-        """Close the socket on the single client without destroying the client object."""
+        """Close the socket on the single client without destroying the client object.
+
+        Callers must hold ``_socket_lock``. ``AsyncModbusTcpClient.close()`` is
+        synchronous and non-blocking (pymodbus 3.6.9 - 3.16) and closes the
+        asyncio transport, which is only safe on the event loop thread – so it
+        is called directly, not through the executor.
+        """
         try:
-            await self.hass.async_add_executor_job(self._client.close)
+            self._client.close()
             _LOGGER.debug("Modbus socket closed")
         except Exception as e:
             _LOGGER.warning("Error closing Modbus socket: %s", e)
@@ -153,7 +159,10 @@ class ModbusConnectionManager:
     async def close(self) -> None:
         """Close the socket. The client object itself is kept alive for reuse."""
         await self._connection_cache.invalidate()
-        await self._close_socket()
+        # The fast loops are already stopped at unload, but a slow poll or a
+        # queued write may still be on the socket; wait for its frame.
+        async with self._socket_lock:
+            await self._close_socket()
 
     async def notify_error(self) -> None:
         """Mark connection cache as immediately expired after a read/write error.
@@ -169,7 +178,9 @@ class ModbusConnectionManager:
         async with self._connection_lock:
             invalidated = await self._connection_cache.cleanup_stale()
             if invalidated and not self._client.connected:
-                await self._close_socket()
+                # Same lock order as reconnect(): _connection_lock -> _socket_lock.
+                async with self._socket_lock:
+                    await self._close_socket()
                 _LOGGER.debug("Modbus socket closed after cache cleanup")
 
     # No update_config(host, port): pymodbus fixes the target address when the
