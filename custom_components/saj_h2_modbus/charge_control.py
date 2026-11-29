@@ -30,6 +30,14 @@ APP_MODE_PASSIVE = 3
 # Default Power Percent
 DEFAULT_POWER_PERCENT = 10
 
+
+def _slot_label(mode_type: str, index: int) -> str:
+    """Key prefix the readers use for a slot: slot 1 has no number.
+
+    charge_day_mask / charge2_day_mask / ... (modbus_readers._decode_time_power_slots).
+    """
+    return mode_type if index == 0 else f"{mode_type}{index + 1}"
+
 # Retry configuration for handler write operations
 MAX_HANDLER_RETRIES = 3
 
@@ -107,35 +115,53 @@ MODBUS_ADDRESSES = {
             for i in range(7)
         ],
     },
+    # "cache_key": key the reader stores the register under (modbus_readers.py),
+    # where it differs from the entity key. The optimistic cache update after a
+    # write must use it, or sensors and the AppMode logic keep reading the old
+    # value until the next slow poll. Same mapping as "source" in number.py.
     "simple_settings": {
-        "export_limit": {"address": 0x365A, "label": "export limit"},
-        "app_mode": {"address": 0x3647, "label": "app mode"},
+        "export_limit": {
+            "address": 0x365A,
+            "label": "export limit",
+            "cache_key": "AntiRefluxPowerLimit",
+        },
+        "app_mode": {"address": 0x3647, "label": "app mode", "cache_key": "AppMode"},
         "charge_time_enable": {"address": 0x3604, "label": "charge time enable"},
         "discharge_time_enable": {"address": 0x3605, "label": "discharge time enable"},
         "battery_on_grid_discharge_depth": {
             "address": 0x3644,
             "label": "battery on grid discharge depth",
+            "cache_key": "BatOnGridDisDepth",
         },
         "battery_off_grid_discharge_depth": {
             "address": 0x3645,
             "label": "battery off grid discharge depth",
+            "cache_key": "BatOffGridDisDepth",
         },
         "battery_capacity_charge_upper_limit": {
             "address": 0x3646,
             "label": "battery capacity charge upper limit",
+            "cache_key": "BatcharDepth",
         },
         "battery_charge_power_limit": {
             "address": 0x364D,
             "label": "battery charge power limit",
+            "cache_key": "BatChargePower",
         },
         "battery_discharge_power_limit": {
             "address": 0x364E,
             "label": "battery discharge power limit",
+            "cache_key": "BatDischargePower",
         },
-        "grid_max_charge_power": {"address": 0x364F, "label": "grid max charge power"},
+        "grid_max_charge_power": {
+            "address": 0x364F,
+            "label": "grid max charge power",
+            "cache_key": "GridChargePower",
+        },
         "grid_max_discharge_power": {
             "address": 0x3650,
             "label": "grid max discharge power",
+            "cache_key": "GridDischargePower",
         },
         "passive_charge_enable": {"address": 0x3636, "label": "passive charge enable"},
         "passive_grid_charge_power": {
@@ -446,6 +472,13 @@ class ChargeSettingHandler:
                 await self._update_app_mode_from_states(
                     charge_enabled=chg, discharge_enabled=dchg
                 )
+            else:
+                _LOGGER.warning(
+                    "Failed to write %s=%s to 0x%04x; inverter value unchanged",
+                    key,
+                    mask_bits,
+                    addr,
+                )
             return
 
         int_value = self._coerce_int(value, key)
@@ -453,12 +486,24 @@ class ChargeSettingHandler:
             return
 
         # Write and update cache immediately
-        await self._write_and_cache(
+        ok = await self._write_and_cache(
             setting_def["address"],
             int_value,
             setting_def["label"],
-            {key: int_value},
+            {setting_def.get("cache_key", key): int_value},
         )
+        if ok and key == "app_mode":
+            # An explicit App Mode from the user wins over any mode remembered
+            # for a later restore; otherwise the next slot or passive change
+            # would write the remembered mode back over the user's choice.
+            _LOGGER.debug(
+                "Manual AppMode %s: dropping remembered modes (tou=%s, passive=%s)",
+                int_value,
+                self._app_mode_before_tou,
+                self._app_mode_before_passive,
+            )
+            self._app_mode_before_tou = None
+            self._app_mode_before_passive = None
 
     async def _handle_slot_setting(self, mode_type: str, payload: dict) -> None:
         """Handles settings for a specific slot (charge/discharge)."""
@@ -471,7 +516,7 @@ class ChargeSettingHandler:
             return
 
         slot_defs = MODBUS_ADDRESSES["slots"][mode_type][index]
-        label = f"{mode_type}{index + 1}"
+        label = _slot_label(mode_type, index)
 
         if field in ["start", "end"]:
             reg_val = self._parse_time_to_register(value)
@@ -512,6 +557,7 @@ class ChargeSettingHandler:
         self._schedule_flush()
 
         write_success = False
+        updates: dict[str, Any] = {f"{state_type}_enabled": write_value}
 
         try:
             if addr in (0x3604, 0x3605):
@@ -526,6 +572,14 @@ class ChargeSettingHandler:
                 write_success, merged_val = await self.hub.merge_write_register(
                     addr, modifier, f"{state_type} state (merged)"
                 )
+                # Keep the bitmask sensor in step with the register, under the
+                # reader's key (charge_time_enable / discharge_time_enable).
+                mask_key = (
+                    "charge_time_enable"
+                    if state_type == "charging"
+                    else "discharge_time_enable"
+                )
+                updates[mask_key] = merged_val
             else:
                 write_success = await self._write_register_with_backoff(
                     addr, write_value, f"{state_type} state"
@@ -533,7 +587,7 @@ class ChargeSettingHandler:
 
             if write_success:
                 # Update cache immediately so entities reflect new state
-                await self._update_cache({f"{state_type}_enabled": write_value})
+                await self._update_cache(updates)
 
                 # Update AppMode logic after cache reflects current state
                 chg, dchg = self._get_power_states()
@@ -590,7 +644,13 @@ class ChargeSettingHandler:
     async def _deactivate_passive_mode(self) -> None:
         """Deactivate passive mode by restoring previous app mode or calculating from states."""
         restored = False
-        if self._app_mode_before_passive is not None:
+        # A remembered 1 (Time of Use) is only right while a slot is still
+        # active; the slots may have been cleared during passive mode. Let the
+        # state calculation decide in that case instead of forcing 1 back.
+        if self._app_mode_before_passive not in (
+            None,
+            APP_MODE_FORCE_CHARGE_DISCHARGE,
+        ):
             await self._set_app_mode(
                 self._app_mode_before_passive, "restore from passive mode", force=True
             )
@@ -737,7 +797,9 @@ class ChargeSettingHandler:
         except (TypeError, ValueError):
             return
         # Only a mode the user can return to; 1 is the state we are leaving.
-        if current != APP_MODE_FORCE_CHARGE_DISCHARGE:
+        # Passive (3) is ended through its own switch – clearing the last slot
+        # must not put the inverter back into passive mode.
+        if current not in (APP_MODE_FORCE_CHARGE_DISCHARGE, APP_MODE_PASSIVE):
             self._app_mode_before_tou = current
 
     def _capture_app_mode_before_passive(self) -> None:
@@ -851,6 +913,11 @@ class ChargeSettingHandler:
         self, address: int, day_mask: int | None, power_percent: int | None, label: str
     ) -> None:
         """Updates the day mask and power percentage using generic modifier."""
+        if day_mask is None and power_percent is None:
+            # Nothing to change. Without this, a cleared register would still
+            # get DEFAULT_POWER_PERCENT written into its low byte.
+            _LOGGER.debug("%s day_mask_power: no value given, skipping write", label)
+            return
 
         def modifier(current_value):
             current_day_mask = (current_value >> 8) & 0xFF
@@ -877,6 +944,15 @@ class ChargeSettingHandler:
                     f"{label}_day_mask": (new_value >> 8) & 0xFF,
                     f"{label}_power_percent": new_value & 0xFF,
                 }
+            )
+        else:
+            _LOGGER.warning(
+                "Failed to write %s day mask/power (day_mask=%s, power=%s) to 0x%04x; "
+                "inverter value unchanged",
+                label,
+                day_mask,
+                power_percent,
+                address,
             )
 
     # --- Public API (Adapters to Queue) ---

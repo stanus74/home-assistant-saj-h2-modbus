@@ -58,6 +58,13 @@ class ModbusConnectionManager:
         self._client: ModbusTcpClient = ModbusTcpClient(host=host, port=port, timeout=5)
         self._client._saj_host = host
         self._client._saj_port = port
+        # Set for good by close() at unload. A poll or write of this hub that is
+        # still running must not open the socket again – a new hub has its own
+        # manager, and a revived socket here would never be closed.
+        # Mirrored on the client for the retry path in modbus_utils, which only
+        # sees the client.
+        self._closed = False
+        self._client._saj_closed = False
 
         # Connection cache to avoid repeated connection-state checks
         self._connection_cache = ConnectionCache(cache_ttl=30.0)
@@ -95,6 +102,8 @@ class ModbusConnectionManager:
         Always returns the same ModbusTcpClient instance. Never creates a second one.
         """
         async with self._connection_lock:
+            if self._closed:
+                raise ConnectionError("Modbus connection closed (entry unloaded)")
             cached_client = await self._connection_cache.get_cached_client()
             if cached_client is not None and cached_client.connected:
                 return cached_client
@@ -114,11 +123,11 @@ class ModbusConnectionManager:
         Forces a reconnection by closing and re-opening the single client socket.
         Never creates a new ModbusTcpClient – always reuses the same object.
         """
-        if self._reconnecting:
+        if self._reconnecting or self._closed:
             return False
 
         async with self._connection_lock:
-            if self._reconnecting:
+            if self._reconnecting or self._closed:
                 return False
 
             self._reconnecting = True
@@ -143,17 +152,30 @@ class ModbusConnectionManager:
                 self._reconnecting = False
 
     async def _close_socket(self) -> None:
-        """Close the socket on the single client without destroying the client object."""
+        """Close the socket on the single client without destroying the client object.
+
+        Callers must hold ``_socket_lock``. ``AsyncModbusTcpClient.close()`` is
+        synchronous and non-blocking (pymodbus 3.6.9 - 3.16) and closes the
+        asyncio transport, which is only safe on the event loop thread – so it
+        is called directly, not through the executor.
+        """
         try:
-            await self.hass.async_add_executor_job(self._client.close)
+            self._client.close()
             _LOGGER.debug("Modbus socket closed")
         except Exception as e:
             _LOGGER.warning("Error closing Modbus socket: %s", e)
 
     async def close(self) -> None:
-        """Close the socket. The client object itself is kept alive for reuse."""
+        """Close the socket for good (unload); no path may reconnect it afterwards."""
+        # Set before waiting for the lock, so an operation that is still
+        # queued on it cannot reconnect in between.
+        self._closed = True
+        self._client._saj_closed = True
         await self._connection_cache.invalidate()
-        await self._close_socket()
+        # The fast loops are already stopped at unload, but a slow poll or a
+        # queued write may still be on the socket; wait for its frame.
+        async with self._socket_lock:
+            await self._close_socket()
 
     async def notify_error(self) -> None:
         """Mark connection cache as immediately expired after a read/write error.
@@ -169,36 +191,14 @@ class ModbusConnectionManager:
         async with self._connection_lock:
             invalidated = await self._connection_cache.cleanup_stale()
             if invalidated and not self._client.connected:
-                await self._close_socket()
+                # Same lock order as reconnect(): _connection_lock -> _socket_lock.
+                async with self._socket_lock:
+                    await self._close_socket()
                 _LOGGER.debug("Modbus socket closed after cache cleanup")
 
-    async def update_config(self, host: str, port: int) -> None:
-        """
-        Updates connection parameters.
-
-        Closes the existing socket BEFORE switching to the new host/port and
-        does so while holding _connection_lock, so a concurrent get_client()
-        can never observe a still-open socket to the old host paired with
-        _saj_host/_saj_port already pointing at the new one.
-        """
-        if host == self._host and port == self._port:
-            return
-
-        _LOGGER.info(
-            "Updating Modbus config: %s:%s -> %s:%s",
-            self._host,
-            self._port,
-            host,
-            port,
-        )
-        async with self._connection_lock:
-            await self._connection_cache.invalidate()
-            await self._close_socket()
-
-            self._host = host
-            self._port = port
-            self._client._saj_host = host
-            self._client._saj_port = port
+    # No update_config(host, port): pymodbus fixes the target address when the
+    # client is created, so changing it here had no effect. A host or port
+    # change reloads the config entry instead (async_update_options).
 
 
 class MqttCircuitBreaker(CircuitBreaker):
@@ -254,6 +254,9 @@ class MqttPublisher:
         self._paho_started = False
         self._paho_module = None
         self._paho_available: bool | None = None
+        # paho-mqtt >= 2 runs the v2 callback API (v1 is deprecated there and
+        # warns even when requested explicitly); paho 1.x only has v1.
+        self._paho_cb_v2 = False
         self._last_strategy_log = 0.0
 
         # Publish rate-limiting tracking. The interval has to stay below the
@@ -436,8 +439,17 @@ class MqttPublisher:
             return
 
         try:
-            # Basic init
-            self._paho_client = self._paho_module.Client()
+            # Basic init. paho >= 2 has CallbackAPIVersion; ask for v2, the only
+            # version without a DeprecationWarning. paho 1.x: plain Client().
+            cb_api = getattr(self._paho_module, "CallbackAPIVersion", None)
+            if cb_api is not None:
+                self._paho_client = self._paho_module.Client(
+                    callback_api_version=cb_api.VERSION2
+                )
+                self._paho_cb_v2 = True
+            else:
+                self._paho_client = self._paho_module.Client()
+                self._paho_cb_v2 = False
 
             # Setup Callbacks for Debugging
             self._paho_client.on_connect = self._on_paho_connect
@@ -464,13 +476,19 @@ class MqttPublisher:
         )
 
     def _on_paho_connect(self, client, userdata, flags, rc, *args):
-        """Callback for Paho connection result."""
-        # RC codes: 0=Success, 1=Protocol wrong, 2=ID rejected, 3=Server unavailable, 4=Bad user/pass, 5=Not authorized
+        """Callback for Paho connection result.
+
+        Same position in both callback APIs: v1 passes an int rc, v2 a
+        ReasonCode (compares equal to its int value).
+        """
+        # v1 rc: 0=Success, 1=Protocol wrong, 2=ID rejected, 3=Server unavailable,
+        # 4=Bad user/pass, 5=Not authorized. v2 maps 4/5 to the MQTT 5 reason
+        # codes 134 (bad user name or password) / 135 (not authorized).
         if rc == 0:
             _LOGGER.info(
                 "Paho MQTT: Connected successfully to %s:%s", self.host, self.port
             )
-        elif rc == 4 or rc == 5:
+        elif rc in (4, 5, 134, 135):
             _LOGGER.error(
                 "Paho MQTT: Auth failed (rc=%s). Check Username/Password in SAJ Config!",
                 rc,
@@ -478,8 +496,13 @@ class MqttPublisher:
         else:
             _LOGGER.error("Paho MQTT: Connection failed with return code %s", rc)
 
-    def _on_paho_disconnect(self, client, userdata, rc, *args):
-        """Callback for Paho disconnect."""
+    def _on_paho_disconnect(self, client, userdata, *args):
+        """Callback for Paho disconnect.
+
+        v1: (client, userdata, rc[, properties]);
+        v2: (client, userdata, disconnect_flags, reason_code, properties).
+        """
+        rc = args[1] if self._paho_cb_v2 else args[0]
         if rc != 0:
             _LOGGER.warning("Paho MQTT: Disconnected unexpectedly (rc=%s)", rc)
 
@@ -593,7 +616,7 @@ class MqttPublisher:
                 is_connected = False
                 try:
                     is_connected = mqtt.is_connected(self.hass)
-                except (KeyError, Exception):
+                except Exception:
                     is_connected = False
 
                 if is_connected:

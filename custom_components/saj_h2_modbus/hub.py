@@ -47,12 +47,10 @@ from .utils import get_config_values, create_logged_task
 _LOGGER = logging.getLogger(__name__)
 
 # Hub-local config defaults
-FAST_POLL_DEFAULT = False
 ADVANCED_LOGGING = False
 FAST_UPDATE_INTERVAL = 10
 ULTRA_FAST_UPDATE_INTERVAL = 1
 STARTUP_DELAY_RUNNING = 1
-STARTUP_DELAY_MQTT = 30
 
 # A block is permanently excluded after this many consecutive unsupported responses.
 # Using 3 guards against a single garbled response; the device will give the same
@@ -101,7 +99,6 @@ _LOCK_ORDER = {
     "merge": 0,
     "slow": 1,
     "fast": 1,
-    "ultra_fast": 1,
     "write": 2,
 }
 _LOCK_STACK: ContextVar[tuple[str, ...]] = ContextVar("saj_lock_stack", default=())
@@ -241,7 +238,6 @@ class SAJModbusHub(DataUpdateCoordinator[dict[str, Any]]):
 
     def _init_fast_poll_state(self) -> None:
         """Initialise fast/ultra-fast polling callback handles and listener registry."""
-        self._fast_unsub = None
         self._cancel_fast_update = None
         self._cancel_ultra_fast_update = None
         self._pending_fast_start_cancel: Callable | None = None
@@ -434,9 +430,9 @@ class SAJModbusHub(DataUpdateCoordinator[dict[str, Any]]):
 
     async def _run_reader_methods(self, client: Any) -> dict[str, Any]:
         """Executes all readers using the provided client."""
-        # Give writes priority over the slow poll, same as the ultra-fast loop
-        # (_async_update_fast) and the RMW read path (_read_registers) already
-        # do. A full slow poll runs through every reader group and takes several
+        # Give writes priority over the slow poll, as the fast loops
+        # (_async_update_fast, which skip instead of waiting) and the RMW read
+        # path (_read_registers) do. A full slow poll runs through every reader group and takes several
         # seconds; without this wait it can interleave with an in-flight write
         # sequence and overwrite inverter_data with pre-write values, which a
         # subsequent merge_write_register() would then read back as "current".
@@ -726,17 +722,21 @@ class SAJModbusHub(DataUpdateCoordinator[dict[str, Any]]):
 
         PERFORMANCE OPTIMIZATIONS:
         1. Separate locks for ultra fast vs fast modes - reduces lock contention
-        2. Skip ultra-fast update if write operation is in progress
+        2. Skip the update (1 s and 10 s loop) if a write is in progress
         """
         if not self.fast_enabled and not ultra:
             return
 
-        # Immediately skip ultra-fast update if a write operation is in progress.
-        # No wait: the write may take longer than the 1s poll interval, and
-        # blocking here would throw off the entire ultra-fast schedule.
-        # The pending flag ensures a catch-up update is triggered after the write.
-        if ultra and not self._write_done.is_set():
-            _LOGGER.debug("Skipping ultra-fast update - write operation in progress")
+        loop_name = "ultra-fast" if ultra else "fast"
+
+        # Skip immediately if a write operation is in progress, in both loops.
+        # Reading in the middle of a write sequence would publish pre-write
+        # register values. No wait: the write may outlast the interval, and
+        # async_track_time_interval does not stop ticks from piling up behind a
+        # waiting one. Ultra-fast gets a catch-up via _ultra_fast_pending; the
+        # 10 s loop simply catches up on its next tick.
+        if not self._write_done.is_set():
+            _LOGGER.debug("Skipping %s update - write operation in progress", loop_name)
             return
 
         try:
@@ -744,15 +744,16 @@ class SAJModbusHub(DataUpdateCoordinator[dict[str, Any]]):
 
             # TOCTOU guard: a write may have started while we awaited get_client().
             # Re-check _write_done before touching the Modbus socket.
-            if ultra and not self._write_done.is_set():
+            if not self._write_done.is_set():
                 _LOGGER.debug(
-                    "Skipping ultra-fast update after get_client – write in progress"
+                    "Skipping %s update after get_client – write in progress",
+                    loop_name,
                 )
                 return
 
             # PERFORMANCE OPTIMIZATION: Use dedicated single lock for all reads.
             lock = self._read_lock
-            lock_name = "fast_read"
+            lock_name = "fast"  # must match a key in _LOCK_ORDER
 
             # Activate per-instance circuit breaker for this fast-poll read session.
             cb_token = _CIRCUIT_BREAKER_CTX.set(self.connection.circuit_breaker)
@@ -843,8 +844,8 @@ class SAJModbusHub(DataUpdateCoordinator[dict[str, Any]]):
             return
         self.updating_settings = True
         try:
-            # Update Services
-            await self.connection.update_config(host, port)
+            # host/port are not applied here: a change of either reloads the
+            # config entry in async_update_options, so they arrive unchanged.
 
             # Restart cache-cleanup timer so it fires relative to the new config change,
             # not from whenever the integration was first set up.
@@ -957,7 +958,12 @@ class SAJModbusHub(DataUpdateCoordinator[dict[str, Any]]):
         self._fast_published_keys = set()
 
     async def async_unload_entry(self) -> None:
-        self._cleanup_fast_update_callbacks()
+        # Every step is guarded so a failing one cannot skip the socket close
+        # at the end (it would leave a Modbus TCP connection open).
+        try:
+            self._cleanup_fast_update_callbacks()
+        except Exception as e:
+            _LOGGER.debug("Error during fast update callback cleanup: %s", e)
         if self._cache_cleanup_unsub:
             try:
                 self._cache_cleanup_unsub()
@@ -973,7 +979,10 @@ class SAJModbusHub(DataUpdateCoordinator[dict[str, Any]]):
             await self._setting_handler.shutdown()
         except Exception as e:
             _LOGGER.debug("Error during setting handler shutdown: %s", e)
-        await self.connection.close()
+        try:
+            await self.connection.close()
+        except Exception as e:
+            _LOGGER.debug("Error during Modbus connection close: %s", e)
         self._fast_listeners.clear()
 
     async def _async_cleanup_cache(self, now=None) -> None:

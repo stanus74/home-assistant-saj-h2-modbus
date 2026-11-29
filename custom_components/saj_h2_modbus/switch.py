@@ -146,7 +146,16 @@ class BaseSajSwitch(CoordinatorEntity, SwitchEntity, SajBaseEntity):
         Sets pending state and triggers processing in next update cycle.
         Does NOT apply optimistic updates to avoid conflicts with card slot configurations.
         """
-        if self.is_on == desired_state:
+        # A charging/discharging switch shows OFF whenever AppMode != 1, even
+        # with its time-enable bitmask still set – and the inverter keeps
+        # running those slots. Turning it OFF must then still clear the mask,
+        # so only skip when the mask is already clear as well.
+        mask_still_set = (
+            not desired_state
+            and self._switch_type in ("charging", "discharging")
+            and bool(self._hub.inverter_data.get(f"{self._switch_type}_enabled"))
+        )
+        if self.is_on == desired_state and not mask_still_set:
             _LOGGER.debug(
                 "%s already %s",
                 self._switch_type.capitalize(),

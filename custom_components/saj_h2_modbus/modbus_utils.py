@@ -143,6 +143,22 @@ class CircuitBreaker:
                         "%s Circuit Breaker transitioning to CLOSED", self._name
                     )
             return result
+        except asyncio.CancelledError:
+            # CancelledError is a BaseException, so the handler below never sees
+            # it. A cancelled probe (poll timeout, unload) would otherwise leave
+            # the breaker in HALF_OPEN, which rejects every call and has no
+            # timeout of its own. Fall back to OPEN so the timeout recovery
+            # applies again. Set synchronously: awaiting the state lock in a
+            # cancelled task could raise again before the assignment runs.
+            # Only the probe touches the state – cancelling an ordinary call
+            # says nothing about the device.
+            if is_probe:
+                self.state = "OPEN"
+                self.last_failure_time = time.monotonic()
+                _LOGGER.debug(
+                    "%s Circuit Breaker probe cancelled, back to OPEN", self._name
+                )
+            raise
         except Exception as e:
             async with self._state_lock:
                 if should_trip(e):
@@ -499,6 +515,14 @@ async def _on_modbus_retry(
                 )
                 return
 
+            # The integration was unloaded while this operation was running.
+            # Reconnecting would revive a socket that nothing closes any more
+            # and keep one of the inverter's few Modbus TCP slots busy.
+            if getattr(client, "_saj_closed", False):
+                raise ReconnectionNeededError(
+                    f"Modbus connection closed (entry unloaded) during {operation_name}"
+                )
+
             # Force close to ensure connected state is reset
             try:
                 if hasattr(client, "socket") and client.socket:
@@ -725,7 +749,15 @@ async def try_write_registers(
                 values=values,
             )
         if isinstance(result, ExceptionResponse):
-            raise ModbusIOException("Write response error")
+            exc_code = getattr(result, "exception_code", None)
+            if exc_code == 4:
+                # Slave Device Failure — may be transient, allow retries
+                raise ModbusIOException(f"Write response error (Code: {exc_code})")
+            # Every other code is a deterministic rejection, as in the read path.
+            # ValueError is not retried here, and ChargeSettingHandler treats it
+            # as final as well; as ModbusIOException it was retried up to 3×3
+            # times while _write_done held back every poll.
+            raise ValueError(f"Write rejected by device (Exception code {exc_code})")
 
         if ENABLE_DETAILED_MODBUS_WRITE_LOGGING:
             _LOGGER.debug(
