@@ -343,7 +343,7 @@ Note: Some registers (e.g. schedule registers with day mask + percentage value, 
 | `A04CH` | `sensor.saj_meter_a_apparent_power_3` | R | SAJ Meter A Apparent Power 3 |
 | `A04DH` | `sensor.saj_meter_a_power_factor_3` | R | SAJ Meter A Power Factor 3 |
 | `A04EH` | `sensor.saj_meter_a_frequency_3` | R | SAJ Meter A Frequency 3 |
-| `A054H` | `sensor.saj_meter_b_power_total` | R | SAJ Meter B Power Total (sum of phases) |
+| `A056H` | `sensor.saj_meter_b_power_total` | R | SAJ Meter B Power Total (sum of A056H + A05CH + A062H, only while `A053H` Meter_B_Status = 1) |
 | `A056H` | `sensor.saj_meter_b_real_power_1` | R | SAJ Meter B Real Power 1 |
 | `A05CH` | `sensor.saj_meter_b_real_power_2` | R | SAJ Meter B Real Power 2 |
 | `A062H` | `sensor.saj_meter_b_real_power_3` | R | SAJ Meter B Real Power 3 |

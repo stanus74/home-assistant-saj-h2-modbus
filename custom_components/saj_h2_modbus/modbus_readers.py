@@ -346,8 +346,9 @@ METER_A_DATA_MAP = [
 ]
 
 # Meter B (second external meter on METER_RS485, e.g. the PV meter of an
-# AC-coupled system). Same layout as Meter A, starting at 0xA054 (issue #210).
-METER_B_DATA_MAP = [
+# AC-coupled system, issue #210). 0xA053 is Meter_B_Status (0 = off wire,
+# 1 = on wire), followed at 0xA054 by the same per-phase layout as Meter A.
+METER_B_DATA_MAP = [("Meter_B_Status", "16u", 1)] + [
     (key.replace("Meter_A_", "Meter_B_"), fmt, factor)
     for key, fmt, factor in METER_A_DATA_MAP
 ]
@@ -611,8 +612,8 @@ _DATA_READ_CONFIG = {
         "data_key": "meter_a_data",
     },
     "meter_b_data": {
-        "address": 0xA054,
-        "count": 18,
+        "address": 0xA053,
+        "count": 19,
         "decode_map": METER_B_DATA_MAP,
         "data_key": "meter_b_data",
     },
@@ -1022,13 +1023,12 @@ async def read_meter_a_data(client: ModbusTcpClient, lock: Lock) -> DataDict:
 async def read_meter_b_data(client: ModbusTcpClient, lock: Lock) -> DataDict:
     """Reads meter B data (second external meter) and calculates its total power."""
     data = await _read_configured_data(client, lock, "meter_b_data")
-    # Without a Meter B the block may read 0xFFFF. The unsigned voltage is then
-    # skipped by the decoder, but the signed powers would decode as -1 W each –
-    # so only publish powers when the meter delivered a real voltage.
-    if data and "Meter_B_Volt1" not in data:
-        for key in ("Meter_B_PowerW", "Meter_B_PowerW_2", "Meter_B_PowerW_3"):
-            data.pop(key, None)
-    elif data:
+    # Only publish readings while Meter_B_Status (0xA053) reports the meter as
+    # on wire. Without a Meter B the block holds 0 or 0xFFFF, and the signed
+    # powers would otherwise decode as 0 W or -1 W each.
+    if data and data.get("Meter_B_Status") != 1:
+        return {"Meter_B_Status": data["Meter_B_Status"]} if "Meter_B_Status" in data else {}
+    if data:
         data["Meter_B_Power_total"] = (
             data.get("Meter_B_PowerW", 0)
             + data.get("Meter_B_PowerW_2", 0)
