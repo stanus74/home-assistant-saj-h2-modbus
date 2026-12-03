@@ -345,6 +345,13 @@ METER_A_DATA_MAP = [
     ("Meter_A_Freq3", "16u", 0.01),
 ]
 
+# Meter B (second external meter on METER_RS485, e.g. the PV meter of an
+# AC-coupled system). Same layout as Meter A, starting at 0xA054 (issue #210).
+METER_B_DATA_MAP = [
+    (key.replace("Meter_A_", "Meter_B_"), fmt, factor)
+    for key, fmt, factor in METER_A_DATA_MAP
+]
+
 INVERTER_SETTINGS_MAP = [
     ("InvDisPowerSet", "16i", 1),  # 0x4023
     ("InvChgPowerSet", "16i", 1),  # 0x4024
@@ -602,6 +609,12 @@ _DATA_READ_CONFIG = {
         "count": 18,
         "decode_map": METER_A_DATA_MAP,
         "data_key": "meter_a_data",
+    },
+    "meter_b_data": {
+        "address": 0xA054,
+        "count": 18,
+        "decode_map": METER_B_DATA_MAP,
+        "data_key": "meter_b_data",
     },
     "side_net_data": {
         "address": 16525,
@@ -1003,6 +1016,24 @@ async def read_meter_a_data(client: ModbusTcpClient, lock: Lock) -> DataDict:
             data["CT_GridPower_total"] = p1 + p2 + p3
         except Exception as e:
             _LOGGER.error("Error calculating CT_GridPower_total: %s", e)
+    return data
+
+
+async def read_meter_b_data(client: ModbusTcpClient, lock: Lock) -> DataDict:
+    """Reads meter B data (second external meter) and calculates its total power."""
+    data = await _read_configured_data(client, lock, "meter_b_data")
+    # Without a Meter B the block may read 0xFFFF. The unsigned voltage is then
+    # skipped by the decoder, but the signed powers would decode as -1 W each –
+    # so only publish powers when the meter delivered a real voltage.
+    if data and "Meter_B_Volt1" not in data:
+        for key in ("Meter_B_PowerW", "Meter_B_PowerW_2", "Meter_B_PowerW_3"):
+            data.pop(key, None)
+    elif data:
+        data["Meter_B_Power_total"] = (
+            data.get("Meter_B_PowerW", 0)
+            + data.get("Meter_B_PowerW_2", 0)
+            + data.get("Meter_B_PowerW_3", 0)
+        )
     return data
 
 

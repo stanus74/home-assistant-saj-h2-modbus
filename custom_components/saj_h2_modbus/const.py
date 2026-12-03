@@ -285,6 +285,30 @@ power_sensors = [
         "enable": True,
     },
     {
+        "name": "Meter B Real Power 1",
+        "key": "Meter_B_PowerW",
+        "icon": "flash",
+        "enable": False,
+    },
+    {
+        "name": "Meter B Real Power 2",
+        "key": "Meter_B_PowerW_2",
+        "icon": "flash",
+        "enable": False,
+    },
+    {
+        "name": "Meter B Real Power 3",
+        "key": "Meter_B_PowerW_3",
+        "icon": "flash",
+        "enable": False,
+    },
+    {
+        "name": "Meter B Power Total",
+        "key": "Meter_B_Power_total",
+        "icon": "solar-power",
+        "enable": True,
+    },
+    {
         "name": "R-Phase Inverter Power Watt",
         "key": "RInvPowerWatt",
         "icon": "flash",
