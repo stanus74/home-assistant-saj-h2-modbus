@@ -953,6 +953,18 @@ power_factor_sensors = [
 
 information_sensors = [
     {
+        "name": "Meter A Status",
+        "key": "Meter_A_Status",
+        "icon": "meter-electric-outline",
+        "enable": False,
+    },
+    {
+        "name": "Meter B Status",
+        "key": "Meter_B_Status",
+        "icon": "meter-electric-outline",
+        "enable": False,
+    },
+    {
         "name": "Device Type",
         "key": "devtype",
         "icon": "information-outline",

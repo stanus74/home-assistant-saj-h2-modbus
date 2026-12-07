@@ -345,6 +345,11 @@ METER_A_DATA_MAP = [
     ("Meter_A_Freq3", "16u", 0.01),
 ]
 
+# Meter A status at 0xA03C (0 = off wire, 1 = on wire). Kept as its own block
+# instead of widening meter_a_data: Meter A also runs on H1 units, and a device
+# that rejects 0xA03C must not lose the Meter A readings with it.
+METER_A_STATUS_MAP = [("Meter_A_Status", "16u", 1)]
+
 # Meter B (second external meter on METER_RS485, e.g. the PV meter of an
 # AC-coupled system, issue #210). 0xA053 is Meter_B_Status (0 = off wire,
 # 1 = on wire), followed at 0xA054 by the same per-phase layout as Meter A.
@@ -610,6 +615,12 @@ _DATA_READ_CONFIG = {
         "count": 18,
         "decode_map": METER_A_DATA_MAP,
         "data_key": "meter_a_data",
+    },
+    "meter_a_status": {
+        "address": 0xA03C,
+        "count": 1,
+        "decode_map": METER_A_STATUS_MAP,
+        "data_key": "meter_a_status",
     },
     "meter_b_data": {
         "address": 0xA053,
@@ -1018,6 +1029,11 @@ async def read_meter_a_data(client: ModbusTcpClient, lock: Lock) -> DataDict:
         except Exception as e:
             _LOGGER.error("Error calculating CT_GridPower_total: %s", e)
     return data
+
+
+async def read_meter_a_status(client: ModbusTcpClient, lock: Lock) -> DataDict:
+    """Reads the Meter A connection status (0xA03C)."""
+    return await _read_configured_data(client, lock, "meter_a_status")
 
 
 async def read_meter_b_data(client: ModbusTcpClient, lock: Lock) -> DataDict:

@@ -133,6 +133,7 @@ _READER_GROUPS = [
         modbus_readers.read_side_net_data,
         modbus_readers.read_passive_battery_data,
         modbus_readers.read_meter_a_data,
+        modbus_readers.read_meter_a_status,
         modbus_readers.read_meter_b_data,
         modbus_readers.read_inverter_settings_data,
     ],
