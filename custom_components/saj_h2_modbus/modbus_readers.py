@@ -1036,14 +1036,24 @@ async def read_meter_a_status(client: ModbusTcpClient, lock: Lock) -> DataDict:
     return await _read_configured_data(client, lock, "meter_a_status")
 
 
+_METER_B_READING_KEYS = [
+    key for key, _, _ in METER_B_DATA_MAP if key != "Meter_B_Status"
+] + ["Meter_B_Power_total"]
+
+
 async def read_meter_b_data(client: ModbusTcpClient, lock: Lock) -> DataDict:
     """Reads meter B data (second external meter) and calculates its total power."""
     data = await _read_configured_data(client, lock, "meter_b_data")
     # Only publish readings while Meter_B_Status (0xA053) reports the meter as
     # on wire. Without a Meter B the block holds 0 or 0xFFFF, and the signed
-    # powers would otherwise decode as 0 W or -1 W each.
+    # powers would otherwise decode as 0 W or -1 W each. The readings are set to
+    # None rather than left out: inverter_data is merged, so a missing key would
+    # keep showing the last value after the meter goes off wire.
     if data and data.get("Meter_B_Status") != 1:
-        return {"Meter_B_Status": data["Meter_B_Status"]} if "Meter_B_Status" in data else {}
+        cleared: DataDict = dict.fromkeys(_METER_B_READING_KEYS)
+        if "Meter_B_Status" in data:
+            cleared["Meter_B_Status"] = data["Meter_B_Status"]
+        return cleared
     if data:
         data["Meter_B_Power_total"] = (
             data.get("Meter_B_PowerW", 0)

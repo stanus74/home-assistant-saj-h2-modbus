@@ -4,7 +4,7 @@
 
 - **Meter B (Second External Meter, e.g. AC-Coupled PV) (#210):** Installations with a second SAJ smart meter on METER_RS485 – typically on the AC output of a third-party solar inverter in an AC-coupled setup – now get a local reading of it. The new sensor "Meter B Power Total" (enabled) sums the three phase powers and updates every 10 s in fast mode, like "CT Grid Power Total"; the per-phase powers "Meter B Real Power 1–3" are available but disabled by default. Devices without a second meter lose nothing: the read is skipped there and no other sensor is affected. So far only verified on an H2 three-phase unit.
 
-- **Meter A and Meter B Status:** New sensors "Meter A Status" and "Meter B Status" (disabled by default) show whether each external meter is connected to the inverter (1 = connected, 0 = not connected). Meter B readings are only published while its status is 1.
+- **Meter A and Meter B Status:** New sensors "Meter A Status" and "Meter B Status" (disabled by default) show whether each external meter is connected to the inverter (1 = connected, 0 = not connected). Meter B readings are only published while its status is 1; if the meter goes off wire, they show as unknown instead of keeping the last value.
 
 ## v3.1.4
 
