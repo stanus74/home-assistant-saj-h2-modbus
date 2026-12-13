@@ -757,7 +757,9 @@ class SAJModbusHub(DataUpdateCoordinator[dict[str, Any]]):
         """Perform fast update of sensor data with performance optimizations.
 
         PERFORMANCE OPTIMIZATIONS:
-        1. Separate locks for ultra fast vs fast modes - reduces lock contention
+        1. Slow, fast and ultra-fast reads and all writes share the single
+           Modbus connection.socket_lock (_read_lock and _write_lock are both
+           that lock), so requests on the one socket never interleave
         2. Skip the update (1 s and 10 s loop) if a write is in progress
         """
         if not self.fast_enabled and not ultra:
