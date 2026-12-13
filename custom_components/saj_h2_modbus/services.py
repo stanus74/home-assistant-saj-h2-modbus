@@ -595,6 +595,9 @@ class MqttPublisher:
                 del self._publish_timestamps[key]
 
         for key, value in data.items():
+            if value is None:
+                # No current reading (e.g. Meter B off wire) – don't send "None".
+                continue
             safe_key = key.split("/")[-1] if "/" in key else key
 
             # Skip if value interval has not elapsed

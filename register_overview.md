@@ -324,6 +324,7 @@ Note: Some registers (e.g. schedule registers with day mask + percentage value, 
 | `A035H` | `sensor.saj_battery_discharge_cut_off_voltage` | R | SAJ Battery Discharge Cut-off Voltage |
 | `A036H` | `sensor.saj_battery_discharge_current_limit` | R | SAJ Battery Discharge Current Limit |
 | `A037H` | `sensor.saj_battery_charge_current_limit` | R | SAJ Battery Charge Current Limit |
+| `A03CH` | `sensor.saj_meter_a_status` | R | SAJ Meter A Status (0 = off wire, 1 = on wire) |
 | `A03DH` | `sensor.saj_meter_a_voltage_1` | R | SAJ Meter A Voltage 1 |
 | `A03DH` | `sensor.saj_ct_grid_power_total` | R | SAJ CT Grid Power Total |
 | `A03EH` | `sensor.saj_meter_a_current_1` | R | SAJ Meter A Current 1 |
@@ -343,6 +344,11 @@ Note: Some registers (e.g. schedule registers with day mask + percentage value, 
 | `A04CH` | `sensor.saj_meter_a_apparent_power_3` | R | SAJ Meter A Apparent Power 3 |
 | `A04DH` | `sensor.saj_meter_a_power_factor_3` | R | SAJ Meter A Power Factor 3 |
 | `A04EH` | `sensor.saj_meter_a_frequency_3` | R | SAJ Meter A Frequency 3 |
+| `A053H` | `sensor.saj_meter_b_status` | R | SAJ Meter B Status (0 = off wire, 1 = on wire) |
+| `A056H` | `sensor.saj_meter_b_power_total` | R | SAJ Meter B Power Total (sum of A056H + A05CH + A062H, only while `A053H` Meter_B_Status = 1) |
+| `A056H` | `sensor.saj_meter_b_real_power_1` | R | SAJ Meter B Real Power 1 |
+| `A05CH` | `sensor.saj_meter_b_real_power_2` | R | SAJ Meter B Real Power 2 |
+| `A062H` | `sensor.saj_meter_b_real_power_3` | R | SAJ Meter B Real Power 3 |
 
 ### Inverter status codes (`4004H`)
 

@@ -345,6 +345,19 @@ METER_A_DATA_MAP = [
     ("Meter_A_Freq3", "16u", 0.01),
 ]
 
+# Meter A status at 0xA03C (0 = off wire, 1 = on wire). Kept as its own block
+# instead of widening meter_a_data: Meter A also runs on H1 units, and a device
+# that rejects 0xA03C must not lose the Meter A readings with it.
+METER_A_STATUS_MAP = [("Meter_A_Status", "16u", 1)]
+
+# Meter B (second external meter on METER_RS485, e.g. the PV meter of an
+# AC-coupled system, issue #210). 0xA053 is Meter_B_Status (0 = off wire,
+# 1 = on wire), followed at 0xA054 by the same per-phase layout as Meter A.
+METER_B_DATA_MAP = [("Meter_B_Status", "16u", 1)] + [
+    (key.replace("Meter_A_", "Meter_B_"), fmt, factor)
+    for key, fmt, factor in METER_A_DATA_MAP
+]
+
 INVERTER_SETTINGS_MAP = [
     ("InvDisPowerSet", "16i", 1),  # 0x4023
     ("InvChgPowerSet", "16i", 1),  # 0x4024
@@ -602,6 +615,18 @@ _DATA_READ_CONFIG = {
         "count": 18,
         "decode_map": METER_A_DATA_MAP,
         "data_key": "meter_a_data",
+    },
+    "meter_a_status": {
+        "address": 0xA03C,
+        "count": 1,
+        "decode_map": METER_A_STATUS_MAP,
+        "data_key": "meter_a_status",
+    },
+    "meter_b_data": {
+        "address": 0xA053,
+        "count": 19,
+        "decode_map": METER_B_DATA_MAP,
+        "data_key": "meter_b_data",
     },
     "side_net_data": {
         "address": 16525,
@@ -1003,6 +1028,38 @@ async def read_meter_a_data(client: ModbusTcpClient, lock: Lock) -> DataDict:
             data["CT_GridPower_total"] = p1 + p2 + p3
         except Exception as e:
             _LOGGER.error("Error calculating CT_GridPower_total: %s", e)
+    return data
+
+
+async def read_meter_a_status(client: ModbusTcpClient, lock: Lock) -> DataDict:
+    """Reads the Meter A connection status (0xA03C)."""
+    return await _read_configured_data(client, lock, "meter_a_status")
+
+
+_METER_B_READING_KEYS = [
+    key for key, _, _ in METER_B_DATA_MAP if key != "Meter_B_Status"
+] + ["Meter_B_Power_total"]
+
+
+async def read_meter_b_data(client: ModbusTcpClient, lock: Lock) -> DataDict:
+    """Reads meter B data (second external meter) and calculates its total power."""
+    data = await _read_configured_data(client, lock, "meter_b_data")
+    # Only publish readings while Meter_B_Status (0xA053) reports the meter as
+    # on wire. Without a Meter B the block holds 0 or 0xFFFF, and the signed
+    # powers would otherwise decode as 0 W or -1 W each. The readings are set to
+    # None rather than left out: inverter_data is merged, so a missing key would
+    # keep showing the last value after the meter goes off wire.
+    if data and data.get("Meter_B_Status") != 1:
+        cleared: DataDict = dict.fromkeys(_METER_B_READING_KEYS)
+        if "Meter_B_Status" in data:
+            cleared["Meter_B_Status"] = data["Meter_B_Status"]
+        return cleared
+    if data:
+        data["Meter_B_Power_total"] = (
+            data.get("Meter_B_PowerW", 0)
+            + data.get("Meter_B_PowerW_2", 0)
+            + data.get("Meter_B_PowerW_3", 0)
+        )
     return data
 
 

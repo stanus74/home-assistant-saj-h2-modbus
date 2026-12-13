@@ -90,6 +90,10 @@ FAST_POLL_SENSORS = {
     # CT_GridPowerWatt) at 0 while still serving the meter registers, so this
     # is the only fast grid-meter reading available there (issue #196).
     "CT_GridPower_total",
+    # Meter_B_Power_total: sum of the three Meter B phase powers (second
+    # external meter, e.g. AC-coupled PV, issue #210). Same cadence as
+    # CT_GridPower_total; devices without a Meter B just skip it.
+    "Meter_B_Power_total",
 }
 
 # TTL for static inverter data (serial, firmware, model). Re-read after this many seconds.
@@ -129,6 +133,8 @@ _READER_GROUPS = [
         modbus_readers.read_side_net_data,
         modbus_readers.read_passive_battery_data,
         modbus_readers.read_meter_a_data,
+        modbus_readers.read_meter_a_status,
+        modbus_readers.read_meter_b_data,
         modbus_readers.read_inverter_settings_data,
     ],
     [modbus_readers.read_charge_data, modbus_readers.read_discharge_data],
@@ -254,6 +260,7 @@ class SAJModbusHub(DataUpdateCoordinator[dict[str, Any]]):
         # asking for it. Reset by the daily exclusion reset in
         # _async_cleanup_cache, same as _permanently_failed_blocks.
         self._fast_meter_a_unsupported = False
+        self._fast_meter_b_unsupported = False
 
         self._inverter_static_data: dict[str, Any] | None = None
         self._inverter_static_data_loaded_at: float | None = None
@@ -660,7 +667,8 @@ class SAJModbusHub(DataUpdateCoordinator[dict[str, Any]]):
                     client, lock
                 )
                 meter_a = await self._read_fast_meter_a(client, lock)
-                return {**part_1, **part_2, **meter_a}
+                meter_b = await self._read_fast_meter_b(client, lock)
+                return {**part_1, **part_2, **meter_a, **meter_b}
             except ReconnectionNeededError:
                 raise
             except Exception as e:
@@ -704,6 +712,34 @@ class SAJModbusHub(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.debug("Fast Meter A read failed, skipping it this cycle: %s", e)
             return {}
 
+    async def _read_fast_meter_b(
+        self, client: Any, lock: asyncio.Lock
+    ) -> dict[str, Any]:
+        """Read the Meter B block for the 10 s loop. Never fatal.
+
+        Same pattern as _read_fast_meter_a: only Meter_B_Power_total is kept
+        downstream, and a failure returns {} so installations without a second
+        meter keep all other fast sensors.
+        """
+        if self._fast_meter_b_unsupported:
+            return {}
+        try:
+            return await modbus_readers.read_meter_b_data(client, lock)
+        except ReconnectionNeededError:
+            raise
+        except BlockUnsupportedError as e:
+            self._fast_meter_b_unsupported = True
+            _LOGGER.info(
+                "Meter B block not supported by this device – dropping it from the "
+                "fast poll. Meter_B_Power_total keeps updating on the %ss cycle. (%s)",
+                int(self.update_interval.total_seconds()) if self.update_interval else 60,
+                e,
+            )
+            return {}
+        except Exception as e:
+            _LOGGER.debug("Fast Meter B read failed, skipping it this cycle: %s", e)
+            return {}
+
     async def _publish_fast_mqtt(self, fast_data: dict[str, Any]) -> None:
         """Publish fast-poll sensor values to MQTT."""
         await self.mqtt.publish_data(fast_data)
@@ -721,7 +757,9 @@ class SAJModbusHub(DataUpdateCoordinator[dict[str, Any]]):
         """Perform fast update of sensor data with performance optimizations.
 
         PERFORMANCE OPTIMIZATIONS:
-        1. Separate locks for ultra fast vs fast modes - reduces lock contention
+        1. Slow, fast and ultra-fast reads and all writes share the single
+           Modbus connection.socket_lock (_read_lock and _write_lock are both
+           that lock), so requests on the one socket never interleave
         2. Skip the update (1 s and 10 s loop) if a write is in progress
         """
         if not self.fast_enabled and not ultra:
@@ -1027,6 +1065,9 @@ class SAJModbusHub(DataUpdateCoordinator[dict[str, Any]]):
             if self._fast_meter_a_unsupported:
                 _LOGGER.info("Daily exclusion-list reset: retrying Meter A on the fast poll")
                 self._fast_meter_a_unsupported = False
+            if self._fast_meter_b_unsupported:
+                _LOGGER.info("Daily exclusion-list reset: retrying Meter B on the fast poll")
+                self._fast_meter_b_unsupported = False
             self._last_exclusion_reset_time = now_time
 
     @asynccontextmanager
